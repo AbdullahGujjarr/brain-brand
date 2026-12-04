@@ -13,6 +13,8 @@ const userSchema = new Schema(
     passwordHash: String,
     googleId: { type: String, index: true, sparse: true },
     avatar: String,
+    // When the user confirmed they are 18 or older, which Mature mode requires.
+    adultConfirmedAt: Date,
   },
   { timestamps: true },
 );
@@ -32,6 +34,8 @@ const storySchema = new Schema(
     length: { type: String, enum: ['short', 'medium', 'long'], default: 'medium' },
     // How much unnamed bystanders speak up in public scenes.
     crowd: { type: String, enum: ['off', 'some', 'lively'], default: 'some' },
+    // Mature (18+): uncensored adult fiction. Only adults who confirmed their age can turn it on.
+    mature: { type: Boolean, default: false },
     chapterRecaps: {
       type: [{ chapter: Number, summary: String, moments: [String], _id: false }],
       default: [],

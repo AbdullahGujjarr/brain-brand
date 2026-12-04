@@ -18,12 +18,23 @@ function ai() {
 
 // Fights and danger are part of fiction, so only the most severe content is blocked.
 // The sexual-content filter stays at Google's stricter setting.
-const safetySettings = [
+const standardSafety = [
   { category: HarmCategory.HARM_CATEGORY_HARASSMENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
   { category: HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
   { category: HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH },
   { category: HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold: HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE },
 ];
+
+// Mature mode (adults who opted in): every filter Google lets an app adjust is switched off.
+// Google still runs its own filters that no setting can turn off.
+const matureSafety = [
+  HarmCategory.HARM_CATEGORY_HARASSMENT,
+  HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+  HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+  HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+].map((category) => ({ category, threshold: HarmBlockThreshold.OFF }));
+
+export const safetyFor = (mature) => (mature ? matureSafety : standardSafety);
 
 const str = (description) => ({ type: Type.STRING, description });
 
@@ -147,7 +158,7 @@ function friendlyError(err) {
   return new AiError('The AI is busy right now. Please try again.', 503);
 }
 
-async function callOnce(model, { system, prompt, schema, temperature }) {
+async function callOnce(model, { system, prompt, schema, temperature, mature = false }) {
   const res = await ai().models.generateContent({
     model,
     contents: prompt,
@@ -155,14 +166,19 @@ async function callOnce(model, { system, prompt, schema, temperature }) {
       systemInstruction: system,
       temperature,
       maxOutputTokens: 16384,
-      safetySettings,
+      safetySettings: safetyFor(mature),
       httpOptions: { timeout: 45000 },
       ...(schema ? { responseMimeType: 'application/json', responseSchema: schema } : {}),
     },
   });
   const reason = res.candidates?.[0]?.finishReason;
   if (res.promptFeedback?.blockReason || reason === 'SAFETY' || reason === 'PROHIBITED_CONTENT') {
-    throw new AiError('The AI refused this scene for safety reasons. Try wording it differently.', 422);
+    throw new AiError(
+      mature
+        ? "Google's own filter, which no app setting can turn off, blocked this scene. Try wording it differently."
+        : 'The AI refused this scene for safety reasons. Try wording it differently, or turn on Mature mode (18+) in the story settings.',
+      422,
+    );
   }
   const text = res.text;
   if (!text) throw Object.assign(new Error('Empty AI response'), { status: 503 });

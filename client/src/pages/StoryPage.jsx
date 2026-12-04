@@ -7,7 +7,8 @@ import Moment, { pickMoment } from '../components/Moment.jsx';
 import { ChapterRecap, Scene } from '../components/Scene.jsx';
 import { ProfileSheet } from '../components/Profile.jsx';
 import { Confirm, Sheet } from '../components/ui.jsx';
-import { FREEDOM } from './NewStory.jsx';
+import { FREEDOM, confirmAdult } from './NewStory.jsx';
+import { useAuth } from '../App.jsx';
 
 const LENGTHS = [['short', 'Short'], ['medium', 'Medium'], ['long', 'Long']];
 
@@ -402,6 +403,14 @@ function StorySettings({ story, busy, onSave, onNewChapter, onEnd, onDelete, onC
   const [chapterTitle, setChapterTitle] = useState('');
   const [note, setNote] = useState('');
   const ended = story.status === 'ended';
+  const { user, setUser } = useAuth();
+
+  async function setMature(on) {
+    if (!on) return onSave({ mature: false });
+    const extra = confirmAdult(user);
+    if (!extra) return;
+    if ((await onSave({ mature: true, ...extra })) && !user?.adult) setUser({ ...user, adult: true });
+  }
 
   return (
     <Sheet title="Story" onClose={onClose}>
@@ -427,6 +436,14 @@ function StorySettings({ story, busy, onSave, onNewChapter, onEnd, onDelete, onC
           <div className="segmented">
             {[['off', 'Off'], ['some', 'Some'], ['lively', 'Lively']].map(([value, label]) => (
               <button key={value} className={(story.crowd ?? 'some') === value ? 'on' : ''} onClick={() => onSave({ crowd: value })}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <span>Mature mode (18+)</span>
+          <div className="segmented">
+            {[[false, 'Off'], [true, 'On']].map(([value, label]) => (
+              <button key={label} className={Boolean(story.mature) === value ? 'on' : ''} onClick={() => setMature(value)}>{label}</button>
             ))}
           </div>
         </div>

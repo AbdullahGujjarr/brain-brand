@@ -58,9 +58,26 @@ router.get('/', async (req, res) => {
   res.json({ stories: stories.map((s) => ({ ...s, castCount: byStory.get(String(s._id)) ?? 0 })) });
 });
 
+/**
+ * Mature mode needs the user to have confirmed they are 18 or older, once.
+ * Returns false and sends an error if they asked for it without confirming.
+ */
+async function allowMature(req, res) {
+  if (req.body.mature !== true) return true;
+  if (req.user.adultConfirmedAt) return true;
+  if (req.body.confirmAdult === true) {
+    req.user.adultConfirmedAt = new Date();
+    await req.user.save();
+    return true;
+  }
+  fail(res, 403, 'Mature mode is for adults only. Confirm that you are 18 or older to turn it on.');
+  return false;
+}
+
 router.post('/', aiLimiter, async (req, res) => {
   const premise = text(req.body.premise);
   if (!premise) return fail(res, 400, 'Write a few lines about your story first.');
+  if (!(await allowMature(req, res))) return;
 
   const story = await Story.create({
     owner: req.user._id,
@@ -69,6 +86,7 @@ router.post('/', aiLimiter, async (req, res) => {
     genre: text(req.body.genre, 60),
     freedom: FREEDOM.includes(req.body.freedom) ? req.body.freedom : 'balanced',
     length: LENGTHS.includes(req.body.length) ? req.body.length : 'medium',
+    mature: req.body.mature === true,
   });
   const manual = Array.isArray(req.body.characters) ? req.body.characters.slice(0, 20) : [];
   const named = manual.filter((c) => text(c?.name));
@@ -117,6 +135,10 @@ router.patch('/:id', async (req, res) => {
   if (FREEDOM.includes(freedom)) req.story.freedom = freedom;
   if (LENGTHS.includes(length)) req.story.length = length;
   if (['off', 'some', 'lively'].includes(crowd)) req.story.crowd = crowd;
+  if (typeof req.body.mature === 'boolean') {
+    if (!(await allowMature(req, res))) return;
+    req.story.mature = req.body.mature;
+  }
   await req.story.save();
   res.json({ story: req.story });
 });

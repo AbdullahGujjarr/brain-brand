@@ -13,7 +13,7 @@ const googleClient = new OAuth2Client();
 
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
 
-const publicUser = (u) => ({ id: u._id, email: u.email, name: u.name, avatar: u.avatar });
+const publicUser = (u) => ({ id: u._id, email: u.email, name: u.name, avatar: u.avatar, adult: Boolean(u.adultConfirmedAt) });
 
 function startSession(res, user) {
   const token = jwt.sign({ sub: String(user._id) }, config.jwtSecret, { expiresIn: '56d' });
