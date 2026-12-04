@@ -1,7 +1,7 @@
 import { Character, Story, Turn } from './models.js';
 import { AiError, generate, recapSchema, turnSchema } from './gemini.js';
 import { applyGameResult, findCharacter, namedIn, startingStats } from './game.js';
-import { MEMORY_SYSTEM, RECAP_SYSTEM, SYSTEM_PROMPT, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
+import { MATURE_NOTE, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
 
 const COLORS = ['#b4532a', '#2f6f73', '#7a4a9e', '#3f7d3a', '#b0304a', '#2d5fa8', '#a67a12', '#8a5a44', '#c2407e', '#4b6b8a'];
 const RECENT_TURNS = 14; // scenes sent word for word
@@ -157,7 +157,13 @@ async function writeRecap(story, chapter) {
   try {
     const turns = await Turn.find({ story: story._id, chapter }).sort('index').lean();
     if (!turns.length) return;
-    const recap = await generate({ system: RECAP_SYSTEM, prompt: buildRecapPrompt(turns), schema: recapSchema, temperature: 0.4 });
+    const recap = await generate({
+      system: story.mature ? `${RECAP_SYSTEM} ${MATURE_NOTE}` : RECAP_SYSTEM,
+      prompt: buildRecapPrompt(turns),
+      schema: recapSchema,
+      temperature: 0.4,
+      mature: Boolean(story.mature),
+    });
     story.chapterRecaps = [
       ...story.chapterRecaps.filter((r) => r.chapter !== chapter),
       { chapter, summary: String(recap.summary ?? '').trim(), moments: (recap.moments ?? []).slice(0, 3) },
@@ -191,7 +197,8 @@ export async function writeScene({ story, mode, input = '', speaker = null, chap
     sceneCast: chosen.map((c) => c.name),
     wrapChapter: chapterScenes >= CHAPTER_WRAP && !['chapter', 'ending', 'opening'].includes(mode),
   });
-  const request = { system: SYSTEM_PROMPT, prompt, schema: turnSchema, temperature: 1 };
+  const mature = Boolean(story.mature);
+  const request = { system: systemPrompt(mature), prompt, schema: turnSchema, temperature: 1, mature };
   let result = await generate(request);
   // Without a cast list every character would start with the same empty stats.
   if (mode === 'opening' && !result.newCharacters?.length) result = await generate(request);
@@ -284,9 +291,10 @@ export async function foldMemory(storyId) {
       .lean();
     if (!turns.length) return;
     const memory = await generate({
-      system: MEMORY_SYSTEM,
+      system: story.mature ? `${MEMORY_SYSTEM} ${MATURE_NOTE}` : MEMORY_SYSTEM,
       prompt: buildMemoryPrompt(story.memory, turns),
       temperature: 0.2,
+      mature: Boolean(story.mature),
     });
     const through = turns.at(-1).index;
     await Story.updateOne(

@@ -19,6 +19,7 @@ Works on phones, tablets and desktops, and can be installed to a phone's home sc
 - **Control the cast.** Open a character to change their motive, group, condition, relationships, and whether the AI or only you decide what they do. Add characters by hand, or group several into an alliance or make them enemies.
 - **Don't like it? Change it.** Tap a line to edit or delete it. Use Try again on a scene to rewrite it, with a new direction if you want. Characters and relationships from removed scenes are undone.
 - **Long stories.** Chapters, plus a memory that keeps older events in mind as the story grows.
+- **Mature mode (18+).** An opt-in switch per story, after the user confirms they are 18 or older. It turns off every Gemini safety filter an app can adjust and lets the AI write uncensored adult fiction, including explicit scenes between adults. Two rules always stay: nothing sexual involving minors, and no real, usable instructions for crimes or weapons. Google's own non-adjustable filters and its usage policy still apply.
 - **Your language.** The AI writes in the language you write in, including Roman Urdu.
 
 ## Run it
