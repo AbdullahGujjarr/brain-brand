@@ -65,3 +65,52 @@ test('busy or quota errors are not retried as blocks', async () => {
   );
   assert.equal(calls, 1);
 });
+
+const { generateOrSteer } = await import('../src/engine.js');
+
+test('steering: a normal scene is not steered', async () => {
+  const out = await generateOrSteer({ prompt: 'P' }, () => 'STEER', async () => scene);
+  assert.deepEqual(out, { result: scene, steered: false });
+});
+
+test('steering: blocked twice takes the story another way without the direction', async () => {
+  const prompts = [];
+  const out = await generateOrSteer({ prompt: 'P', mature: true }, () => 'S', async (r) => {
+    prompts.push(r.prompt);
+    if (prompts.length <= 2) throw blocked();
+    return scene;
+  });
+  assert.deepEqual(out, { result: scene, steered: true });
+  assert.equal(prompts.length, 3);
+  assert.equal(prompts[2], 'S');
+});
+
+test('steering off: blocked twice shows the message', async () => {
+  await assert.rejects(
+    generateOrSteer({ prompt: 'P' }, null, async () => { throw blocked(); }),
+    (err) => err.message === BLOCKED_MESSAGE,
+  );
+});
+
+test('steering: busy errors are not steered', async () => {
+  let calls = 0;
+  await assert.rejects(
+    generateOrSteer({ prompt: 'P' }, () => 'S', async () => { calls += 1; throw new AiError('busy', 503); }),
+    /busy/,
+  );
+  assert.equal(calls, 1);
+});
+
+test('the steer prompt leaves the blocked direction out', async () => {
+  const { buildTurnPrompt, STEER_NOTE } = await import('../src/prompts.js');
+  const prompt = buildTurnPrompt({
+    story: { premise: 'A feud', freedom: 'balanced', chapter: 2, crowd: 'some', length: 'medium' },
+    characters: [],
+    recentTurns: [],
+    mode: 'continue',
+    input: '',
+  });
+  assert.doesNotMatch(prompt, /BLOCKED DIRECTION TEXT/);
+  assert.match(STEER_NOTE, /different direction/);
+  assert.match(prompt, /Continue the story yourself/);
+});

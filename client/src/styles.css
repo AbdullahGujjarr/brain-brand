@@ -143,6 +143,7 @@ legend .muted { font-weight: 400; }
 .user-line { margin: 16px 0 14px auto; max-width: 85%; width: fit-content; padding: 8px 13px; background: var(--accent); color: var(--accent-ink); border-radius: 14px 14px 3px 14px; }
 .user-line span { display: block; font-size: 0.74rem; font-weight: 600; opacity: 0.85; }
 .user-line p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.steered-note { margin: -6px 0 12px auto; max-width: 85%; width: fit-content; font-size: 0.78rem; color: var(--muted); text-align: right; }
 
 .beat { margin-bottom: 12px; }
 .beat.fresh { animation: rise 0.42s both; }

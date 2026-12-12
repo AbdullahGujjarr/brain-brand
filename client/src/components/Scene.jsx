@@ -124,6 +124,11 @@ export function Scene({ turn, characters, fresh, chapterHeading, readOnly, onOpe
           <p>{turn.input}</p>
         </div>
       )}
+      {turn.steered && (
+        <p className="steered-note">
+          The AI couldn't write this direction, so it took the story another way. Use Try again to change it.
+        </p>
+      )}
       {turn.heading && <h3 className="scene-title">{turn.heading}</h3>}
       {turn.sceneCast?.length > 0 && (
         <p className="scene-cast">

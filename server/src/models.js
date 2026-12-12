@@ -36,6 +36,8 @@ const storySchema = new Schema(
     crowd: { type: String, enum: ['off', 'some', 'lively'], default: 'some' },
     // Mature (18+): uncensored adult fiction. Only adults who confirmed their age can turn it on.
     mature: { type: Boolean, default: false },
+    // When Gemini will not write a direction: true takes the story another way, false shows a message.
+    steer: { type: Boolean, default: true },
     chapterRecaps: {
       type: [{ chapter: Number, summary: String, moments: [String], _id: false }],
       default: [],
@@ -137,6 +139,8 @@ const turnSchema = new Schema(
     before: { type: [Schema.Types.Mixed], default: [] },
     prevStatus: { type: String, default: 'active' },
     prevChapter: { type: Number, default: 1 },
+    // True when the user's direction was blocked and the AI took the story another way.
+    steered: { type: Boolean, default: false },
   },
   { timestamps: true },
 );

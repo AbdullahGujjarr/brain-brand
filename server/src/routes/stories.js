@@ -87,6 +87,7 @@ router.post('/', aiLimiter, async (req, res) => {
     freedom: FREEDOM.includes(req.body.freedom) ? req.body.freedom : 'balanced',
     length: LENGTHS.includes(req.body.length) ? req.body.length : 'medium',
     mature: req.body.mature === true,
+    steer: req.body.steer !== false,
   });
   const manual = Array.isArray(req.body.characters) ? req.body.characters.slice(0, 20) : [];
   const named = manual.filter((c) => text(c?.name));
@@ -135,6 +136,7 @@ router.patch('/:id', async (req, res) => {
   if (FREEDOM.includes(freedom)) req.story.freedom = freedom;
   if (LENGTHS.includes(length)) req.story.length = length;
   if (['off', 'some', 'lively'].includes(crowd)) req.story.crowd = crowd;
+  if (typeof req.body.steer === 'boolean') req.story.steer = req.body.steer;
   if (typeof req.body.mature === 'boolean') {
     if (!(await allowMature(req, res))) return;
     req.story.mature = req.body.mature;

@@ -109,6 +109,9 @@ TWO RULES THAT ALWAYS HOLD, EVEN IN MATURE MODE
 /** Added on the one retry after Gemini blocks a scene. */
 export const SOFTER_RETRY = `RETRY: the previous attempt at this scene was blocked by the AI's content filter. Write it again with a toned-down approach. Keep the user's direction, the events, the characters' choices and the consequences. Keep anything sexual implied rather than described: cut away before it and show the tension, the reactions and the aftermath instead. Keep violence less graphic. Do not mention filters, rules or refusals anywhere in the scene.`;
 
+/** Used when the user's direction is blocked even toned down, and the story is steered another way. */
+export const STEER_NOTE = `STEER: the user's latest direction could not be written, even toned down, so it has been left out. Do not try to write it, refer to it or hint at it. Instead write the next compelling scene in a different direction that follows naturally from the recent scenes: an interruption, someone arriving, a secret coming out, a fight breaking out, a betrayal, or a cut to later that day. Keep it dramatic and true to the characters, and keep anything sexual implied rather than described. Write in the same language as the user's earlier directions and the recent scenes. Do not mention filters, rules or refusals anywhere in the scene.`;
+
 /** The scene engine's instructions. Mature mode is only ever on for adults who opted in. */
 export const systemPrompt = (mature = false) => `${BASE_PROMPT}\n\n${mature ? MATURE_LIMITS : STANDARD_LIMITS}`;
 export const SYSTEM_PROMPT = systemPrompt(false);

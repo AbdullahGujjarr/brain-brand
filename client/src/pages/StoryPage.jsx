@@ -440,6 +440,14 @@ function StorySettings({ story, busy, onSave, onNewChapter, onEnd, onDelete, onC
           </div>
         </div>
         <div className="field">
+          <span>When the AI can't write a direction</span>
+          <div className="segmented">
+            {[[true, 'Steer the story'], [false, 'Show a message']].map(([value, label]) => (
+              <button key={label} className={(story.steer !== false) === value ? 'on' : ''} onClick={() => onSave({ steer: value })}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
           <span>Mature mode (18+)</span>
           <div className="segmented">
             {[[false, 'Off'], [true, 'On']].map(([value, label]) => (
