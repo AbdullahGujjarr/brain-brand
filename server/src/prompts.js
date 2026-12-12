@@ -121,9 +121,7 @@ const STEER_TASK = {
 
 /** The story as an outline only: no scene text, memory or premise. `bare` also leaves out where things stand. */
 function outlineSections({ story, characters, recentTurns, mode, chapterTitle = '', sceneCast = [], bare = false }) {
-  const cast = characters.length
-    ? characters.map((c) => `- ${c.name}${c.role ? `, ${c.role}` : ''} | STATUS: ${c.status}${c.faction ? ` | GROUP: ${c.faction}` : ''}`).join('\n')
-    : 'No characters yet.';
+  const cast = lightCastBlock(characters);
   const titles = recentTurns.map((t) => t.heading).filter(Boolean).slice(-4);
   const situation = recentTurns.at(-1)?.situation;
   return [
@@ -236,14 +234,21 @@ function task({ mode, input, speakerName, story, chapterTitle }) {
   }
 }
 
-export function buildTurnPrompt({ story, characters, recentTurns, mode, input, speakerName, chapterTitle, retryNote, sceneCast = [], wrapChapter = false }) {
+/** Names, roles, status and group only: used when the full cast details are blocked. */
+export function lightCastBlock(characters) {
+  return characters.length
+    ? characters.map((c) => `- ${c.name}${c.role ? `, ${c.role}` : ''} | STATUS: ${c.status}${c.faction ? ` | GROUP: ${c.faction}` : ''}`).join('\n')
+    : 'No characters yet.';
+}
+
+export function buildTurnPrompt({ story, characters, recentTurns, mode, input, speakerName, chapterTitle, retryNote, sceneCast = [], wrapChapter = false, lightCast = false }) {
   const sections = [
-    `PREMISE (from the user):\n${story.premise}`,
+    story.premise ? `PREMISE (from the user):\n${story.premise}` : '',
     story.genre ? `GENRE: ${story.genre}` : '',
     story.setting ? `SETTING: ${story.setting}` : '',
     FREEDOM[story.freedom],
     `CHAPTER: ${story.chapter}`,
-    `CAST:\n${castBlock(characters)}`,
+    `CAST:\n${lightCast ? lightCastBlock(characters) : castBlock(characters)}`,
     story.chapterRecaps?.length
       ? `EARLIER CHAPTERS:\n${story.chapterRecaps.map((r) => `Chapter ${r.chapter}: ${r.summary}`).join('\n')}`
       : '',

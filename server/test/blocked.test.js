@@ -136,3 +136,69 @@ test('direction-with-outline prompt has the user\'s words but no saved story tex
   assert.match(p, /OUTLINE ONLY/);
   assert.doesNotMatch(p, /STEER:/);
 });
+
+const { aiView, hiddenTurn, hideBlockedParts } = await import('../src/engine.js');
+
+const fakeStory = () => ({
+  _id: 's1',
+  premise: 'BAD premise',
+  memory: 'fine memory',
+  chapterRecaps: [{ chapter: 1, summary: 'fine recap' }],
+  aiHidden: {},
+});
+const turnA = () => ({ _id: 'a', input: 'fine', beats: [{ type: 'narration', text: 'fine scene' }] });
+const turnB = () => ({ _id: 'b', input: 'BAD direction', beats: [{ type: 'narration', text: 'x' }] });
+const cast = [{ _id: 'c1', name: 'Hamid', role: 'husband', status: 'active', relationships: [], power: 40, reputation: 0, kills: 0 }];
+
+test('hiding: only the parts Gemini blocks on their own are hidden and saved', async () => {
+  const story = fakeStory();
+  const turns = [turnA(), turnB()];
+  const saved = [];
+  const labels = await hideBlockedParts(
+    { story, characters: cast, recentTurns: turns },
+    async (text) => /BAD/.test(text),
+    async (...args) => saved.push(args),
+  );
+  assert.deepEqual(labels, ['premise', 'scene']);
+  assert.deepEqual(saved, [['s1', ['premise'], ['b']]]);
+  assert.equal(story.aiHidden.premise, true);
+  assert.equal(turns[1].hiddenFromAi, true);
+  assert.equal(turns[0].hiddenFromAi, undefined);
+});
+
+test('hiding: a busy Gemini stops the check without hiding anything wrongly', async () => {
+  const story = fakeStory();
+  const saved = [];
+  const labels = await hideBlockedParts(
+    { story, characters: cast, recentTurns: [turnB()] },
+    async () => null,
+    async (...args) => saved.push(args),
+  );
+  assert.deepEqual(labels, []);
+  assert.deepEqual(saved, [['s1', [], []]]);
+});
+
+test('the AI view leaves hidden parts out and keeps the rest', () => {
+  const story = { ...fakeStory(), aiHidden: { premise: true, memory: false, recaps: true } };
+  const view = aiView(story);
+  assert.equal(view.premise, '');
+  assert.equal(view.memory, 'fine memory');
+  assert.deepEqual(view.chapterRecaps, []);
+  assert.equal(story.premise, 'BAD premise');
+});
+
+test('hidden scenes and saved refusals are not shown to the AI', () => {
+  assert.equal(hiddenTurn({ hiddenFromAi: true, beats: [] }), true);
+  assert.equal(hiddenTurn({ beats: [{ type: 'narration', text: GEMINI_REFUSAL }] }), true);
+  assert.equal(hiddenTurn(turnA()), false);
+});
+
+test('the scene prompt has no premise line when the premise is hidden, and a light cast when asked', async () => {
+  const { buildTurnPrompt } = await import('../src/prompts.js');
+  const base = { story: { ...aiView({ ...fakeStory(), aiHidden: { premise: true } }), freedom: 'balanced', chapter: 2, crowd: 'some', length: 'medium' }, characters: cast.map((c) => ({ ...c, motive: 'SECRET MOTIVE' })), recentTurns: [], mode: 'direct', input: 'Hamid ghr agga' };
+  const p = buildTurnPrompt({ ...base, lightCast: true });
+  assert.doesNotMatch(p, /PREMISE|BAD/);
+  assert.doesNotMatch(p, /SECRET MOTIVE/);
+  assert.match(p, /Hamid ghr agga/);
+  assert.match(buildTurnPrompt(base), /SECRET MOTIVE/);
+});

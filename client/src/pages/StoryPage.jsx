@@ -439,6 +439,13 @@ function StorySettings({ story, busy, onSave, onNewChapter, onEnd, onDelete, onC
             ))}
           </div>
         </div>
+        {Object.entries(story.aiHidden ?? {}).some(([, v]) => v) && (
+          <p className="muted small-note">
+            Hidden from the AI because Google won't accept the text:{' '}
+            {[['premise', 'your starting idea'], ['memory', 'the story memory'], ['recaps', 'chapter recaps'], ['cast', "characters' full details"]]
+              .filter(([k]) => story.aiHidden[k]).map(([, label]) => label).join(', ')}.
+          </p>
+        )}
         <div className="field">
           <span>When the AI can't write a direction</span>
           <div className="segmented">

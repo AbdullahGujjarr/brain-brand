@@ -2,7 +2,7 @@ import { GoogleGenAI, HarmBlockThreshold, HarmCategory, Type } from '@google/gen
 import { config } from './config.js';
 
 export class AiError extends Error {
-  constructor(message, status = 502, { blocked = false, reason = '' } = {}) {
+  constructor(message, status = 502, { blocked = false, reason = '', input = false } = {}) {
     super(message);
     this.status = status;
     this.expose = true;
@@ -10,6 +10,8 @@ export class AiError extends Error {
     this.blocked = blocked;
     // Gemini's block reason, for the logs only.
     this.reason = reason;
+    // True when Gemini rejected what was sent, before writing anything.
+    this.input = input;
   }
 }
 
@@ -185,14 +187,14 @@ function friendlyError(err) {
   return new AiError('The AI is busy right now. Please try again.', 503);
 }
 
-async function callOnce(model, { system, prompt, schema, temperature, mature = false }) {
+async function callOnce(model, { system, prompt, schema, temperature, mature = false, maxOutputTokens = 16384, allowEmpty = false }) {
   const res = await ai().models.generateContent({
     model,
     contents: prompt,
     config: {
       systemInstruction: system,
       temperature,
-      maxOutputTokens: 16384,
+      maxOutputTokens,
       safetySettings: safetyFor(mature),
       httpOptions: { timeout: 45000 },
       ...(schema ? { responseMimeType: 'application/json', responseSchema: schema } : {}),
@@ -201,9 +203,10 @@ async function callOnce(model, { system, prompt, schema, temperature, mature = f
   const reason = res.candidates?.[0]?.finishReason;
   if (res.promptFeedback?.blockReason || BLOCK_REASONS.has(reason)) {
     const why = res.promptFeedback?.blockReason ? `input ${res.promptFeedback.blockReason}` : `output ${reason}`;
-    throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true, reason: `${model}: ${why}` });
+    throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true, reason: `${model}: ${why}`, input: Boolean(res.promptFeedback?.blockReason) });
   }
   const text = res.text;
+  if (!text && allowEmpty) return '';
   if (!text) throw Object.assign(new Error('Empty AI response'), { status: 503 });
   if (!schema) {
     if (isRefusalText(text) && text.length < 1500) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
@@ -239,4 +242,17 @@ export async function generate(request) {
     }
   }
   throw friendlyError(last);
+}
+
+/**
+ * Checks one piece of saved story text on its own: true if Gemini blocks it, false if not,
+ * null if Gemini was busy and the answer is unknown. The text is not stored or logged.
+ */
+export async function probeBlocked(text) {
+  try {
+    await generate({ system: 'Reply with the single word OK.', prompt: text, temperature: 0, mature: true, maxOutputTokens: 64, allowEmpty: true });
+    return false;
+  } catch (err) {
+    return err?.blocked ? true : null;
+  }
 }

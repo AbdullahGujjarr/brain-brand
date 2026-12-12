@@ -38,6 +38,13 @@ const storySchema = new Schema(
     mature: { type: Boolean, default: false },
     // When Gemini will not write a direction: true takes the story another way, false shows a message.
     steer: { type: Boolean, default: true },
+    // Parts of the story Google blocks, so they are no longer sent to the AI.
+    aiHidden: {
+      premise: { type: Boolean, default: false },
+      memory: { type: Boolean, default: false },
+      recaps: { type: Boolean, default: false },
+      cast: { type: Boolean, default: false },
+    },
     chapterRecaps: {
       type: [{ chapter: Number, summary: String, moments: [String], _id: false }],
       default: [],
@@ -141,6 +148,8 @@ const turnSchema = new Schema(
     prevChapter: { type: Number, default: 1 },
     // True when the user's direction was blocked and the AI took the story another way.
     steered: { type: Boolean, default: false },
+    // True when Google blocks this scene's text, so it is no longer sent to the AI.
+    hiddenFromAi: { type: Boolean, default: false },
   },
   { timestamps: true },
 );

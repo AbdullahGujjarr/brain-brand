@@ -124,6 +124,11 @@ export function Scene({ turn, characters, fresh, chapterHeading, readOnly, onOpe
           <p>{turn.input}</p>
         </div>
       )}
+      {turn.hiddenFromAi && (
+        <p className="steered-note">
+          Hidden from the AI: Google won't accept this scene's text, so the AI no longer sees it. Delete it if you don't need it.
+        </p>
+      )}
       {turn.steered && (
         <p className="steered-note">
           The AI couldn't write this direction, so it took the story another way. Use Try again to change it.

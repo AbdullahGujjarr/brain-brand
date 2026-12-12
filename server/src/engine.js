@@ -1,7 +1,7 @@
 import { Character, Story, Turn } from './models.js';
-import { AiError, BLOCKED_MESSAGE, generate, recapSchema, turnSchema } from './gemini.js';
+import { AiError, BLOCKED_MESSAGE, generate, isRefusal, probeBlocked, recapSchema, turnSchema } from './gemini.js';
 import { applyGameResult, findCharacter, namedIn, startingStats } from './game.js';
-import { SOFTER_RETRY, MATURE_NOTE, buildOutlinePrompt, buildSteerPrompt, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
+import { SOFTER_RETRY, MATURE_NOTE, buildOutlinePrompt, buildSteerPrompt, castBlock, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
 
 const COLORS = ['#b4532a', '#2f6f73', '#7a4a9e', '#3f7d3a', '#b0304a', '#2d5fa8', '#a67a12', '#8a5a44', '#c2407e', '#4b6b8a'];
 const RECENT_TURNS = 14; // scenes sent word for word
@@ -155,7 +155,7 @@ export function sceneFilter(chosen, input) {
 /** Adds the summary shown at the end of a chapter. A failure here must not lose the scene. */
 async function writeRecap(story, chapter) {
   try {
-    const turns = await Turn.find({ story: story._id, chapter }).sort('index').lean();
+    const turns = (await Turn.find({ story: story._id, chapter }).sort('index').lean()).filter((t) => !hiddenTurn(t));
     if (!turns.length) return;
     const recap = await generate({
       system: story.mature ? `${RECAP_SYSTEM} ${MATURE_NOTE}` : RECAP_SYSTEM,
@@ -182,15 +182,17 @@ export const steerModeFor = (mode) => STEERED_MODE[mode] ?? 'continue';
  * attempt; busy, quota or key errors stop straight away. Returns the result and which attempt worked.
  */
 export async function firstUnblocked(attempts, gen = generate) {
+  let input = false;
   for (const attempt of attempts) {
     try {
       return { result: await gen(attempt.request), attempt };
     } catch (err) {
       if (!err?.blocked) throw err;
+      input ||= Boolean(err.input);
       console.warn(`Scene attempt "${attempt.label}" blocked (${err.reason || 'no reason given'}).`);
     }
   }
-  throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
+  throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true, input });
 }
 
 /**
@@ -215,6 +217,59 @@ export function sceneAttempts({ request, steer, steerPrompt, outlinePrompt = nul
   return attempts;
 }
 
+/** True for saved scenes the AI must not see: ones Google blocks, and refusals saved before they were caught. */
+export const hiddenTurn = (t) => Boolean(t.hiddenFromAi) || isRefusal(t);
+
+/** The story as the AI may see it, leaving out any part Google blocks. */
+export function aiView(story) {
+  const hidden = story.aiHidden ?? {};
+  const plain = typeof story.toObject === 'function' ? story.toObject() : { ...story };
+  return {
+    ...plain,
+    premise: hidden.premise ? '' : plain.premise,
+    memory: hidden.memory ? '' : plain.memory,
+    chapterRecaps: hidden.recaps ? [] : plain.chapterRecaps,
+  };
+}
+
+/**
+ * When Gemini rejects what was sent, checks each saved part of the story on its own and
+ * hides the parts Gemini blocks, so later requests can send everything else.
+ * Checks one part at a time to stay inside Gemini's rate limits. Returns the labels hidden.
+ */
+async function saveHidden(storyId, storyKeys, turnIds) {
+  if (storyKeys.length) await Story.updateOne({ _id: storyId }, { $set: Object.fromEntries(storyKeys.map((k) => [`aiHidden.${k}`, true])) });
+  if (turnIds.length) await Turn.updateMany({ _id: { $in: turnIds } }, { hiddenFromAi: true });
+}
+
+export async function hideBlockedParts({ story, characters, recentTurns }, probe = probeBlocked, save = saveHidden) {
+  const hidden = story.aiHidden ?? {};
+  const parts = [];
+  if (story.premise && !hidden.premise) parts.push({ key: 'premise', text: story.premise });
+  if (story.memory && !hidden.memory) parts.push({ key: 'memory', text: story.memory });
+  if (story.chapterRecaps?.length && !hidden.recaps) parts.push({ key: 'recaps', text: story.chapterRecaps.map((r) => r.summary).join('\n') });
+  if (characters.length && !hidden.cast) parts.push({ key: 'cast', text: castBlock(characters) });
+  for (const t of recentTurns) if (!hiddenTurn(t)) parts.push({ key: 'turn', turn: t, text: turnToText(t) });
+
+  const found = [];
+  for (const part of parts) {
+    const blocked = await probe(part.text);
+    if (blocked === null) break; // Gemini busy: stop and check again next time.
+    if (blocked) found.push(part);
+  }
+  const storyKeys = found.filter((p) => p.key !== 'turn').map((p) => p.key);
+  const turnIds = found.filter((p) => p.key === 'turn').map((p) => p.turn._id);
+  await save(story._id, storyKeys, turnIds);
+  for (const k of storyKeys) {
+    if (typeof story.set === 'function') story.set(`aiHidden.${k}`, true);
+    else story.aiHidden = { ...story.aiHidden, [k]: true };
+  }
+  for (const p of found) if (p.turn) p.turn.hiddenFromAi = true;
+  const labels = [...storyKeys, ...turnIds.map(() => 'scene')];
+  if (labels.length) console.warn(`Hid ${labels.length} blocked part(s) from the AI: ${[...new Set(labels)].join(', ')}.`);
+  return labels;
+}
+
 /** Writes one scene with the AI and stores it. The caller must already hold the story lock. */
 export async function writeScene({ story, mode, input = '', speaker = null, chapterTitle = '', retryNote = '', castIds = [], meta = {} }) {
   const characters = await Character.find({ story: story._id }).sort('createdAt');
@@ -223,50 +278,77 @@ export async function writeScene({ story, mode, input = '', speaker = null, chap
   const chosen = characters.filter((c) => wanted.has(String(c._id)));
   const inScene = sceneFilter(chosen, input);
   const chapterScenes = await Turn.countDocuments({ story: story._id, chapter: story.chapter });
-  const recentTurns = (await Turn.find({ story: story._id }).sort('-index').limit(RECENT_TURNS).lean())
+  const savedTurns = (await Turn.find({ story: story._id }).sort('-index').limit(RECENT_TURNS).lean())
     .filter((t) => t.index > story.memoryThrough)
     .reverse();
-
-  const prompt = buildTurnPrompt({
-    story,
-    characters,
-    recentTurns,
-    mode,
-    input,
-    speakerName: speaker?.name,
-    chapterTitle,
-    retryNote,
-    sceneCast: chosen.map((c) => c.name),
-    wrapChapter: chapterScenes >= CHAPTER_WRAP && !['chapter', 'ending', 'opening'].includes(mode),
-  });
   const mature = Boolean(story.mature);
-  const request = { system: systemPrompt(mature), prompt, schema: turnSchema, temperature: 1, mature };
-  const steerPrompt = (bare) => buildSteerPrompt({
-    story,
-    characters,
-    recentTurns,
-    mode: steerModeFor(mode),
-    chapterTitle,
-    sceneCast: chosen.map((c) => c.name),
-    bare,
-  });
-  // The user's own words with an outline of the story. Openings have no story yet to leave out.
-  const outlinePrompt = input && mode !== 'opening'
-    ? () => buildOutlinePrompt({
-      story,
+
+  // Everything the AI is sent, rebuilt after any part is hidden.
+  const buildAttempts = () => {
+    const view = aiView(story);
+    const recentTurns = savedTurns.filter((t) => !hiddenTurn(t));
+    const lightCast = Boolean(story.aiHidden?.cast);
+    const prompt = buildTurnPrompt({
+      story: view,
       characters,
       recentTurns,
       mode,
       input,
       speakerName: speaker?.name,
       chapterTitle,
+      retryNote,
       sceneCast: chosen.map((c) => c.name),
-    })
-    : null;
-  const attempts = sceneAttempts({ request, steer: story.steer !== false, steerPrompt, outlinePrompt });
-  let { result, attempt } = await firstUnblocked(attempts);
+      wrapChapter: chapterScenes >= CHAPTER_WRAP && !['chapter', 'ending', 'opening'].includes(mode),
+      lightCast,
+    });
+    const request = { system: systemPrompt(mature), prompt, schema: turnSchema, temperature: 1, mature };
+    const steerPrompt = (bare) => buildSteerPrompt({
+      story: view,
+      characters,
+      recentTurns,
+      mode: steerModeFor(mode),
+      chapterTitle,
+      sceneCast: chosen.map((c) => c.name),
+      bare,
+    });
+    // The user's own words with an outline of the story. Openings have no story yet to leave out.
+    const outlinePrompt = input && mode !== 'opening'
+      ? () => buildOutlinePrompt({
+        story: view,
+        characters,
+        recentTurns,
+        mode,
+        input,
+        speakerName: speaker?.name,
+        chapterTitle,
+        sceneCast: chosen.map((c) => c.name),
+      })
+      : null;
+    return sceneAttempts({ request, steer: story.steer !== false, steerPrompt, outlinePrompt });
+  };
+
+  const write = async () => {
+    try {
+      return await firstUnblocked(buildAttempts().slice(0, 1));
+    } catch (err) {
+      if (!err?.blocked) throw err;
+      // Gemini rejected what was sent: find the saved parts it blocks and leave them out.
+      if (err.input && mode !== 'opening') {
+        const hiddenNow = await hideBlockedParts({ story, characters, recentTurns: savedTurns.filter((t) => !hiddenTurn(t)) });
+        if (hiddenNow.length) {
+          try {
+            return await firstUnblocked(buildAttempts().slice(0, 1));
+          } catch (again) {
+            if (!again?.blocked) throw again;
+          }
+        }
+      }
+      return firstUnblocked(buildAttempts().slice(1));
+    }
+  };
+  let { result, attempt } = await write();
   // Without a cast list every character would start with the same empty stats.
-  if (mode === 'opening' && !result.newCharacters?.length) ({ result, attempt } = await firstUnblocked(attempts));
+  if (mode === 'opening' && !result.newCharacters?.length) ({ result, attempt } = await write());
   const steered = Boolean(attempt.steered);
 
   const turn = await applyResult({
@@ -357,16 +439,17 @@ export async function foldMemory(storyId) {
       .limit(FOLD_BATCH)
       .lean();
     if (!turns.length) return;
+    const shown = turns.filter((t) => !hiddenTurn(t));
     const memory = await generate({
       system: story.mature ? `${MEMORY_SYSTEM} ${MATURE_NOTE}` : MEMORY_SYSTEM,
-      prompt: buildMemoryPrompt(story.memory, turns),
+      prompt: buildMemoryPrompt(story.aiHidden?.memory ? '' : story.memory, shown),
       temperature: 0.2,
       mature: Boolean(story.mature),
     });
     const through = turns.at(-1).index;
     await Story.updateOne(
       { _id: story._id, memoryThrough: story.memoryThrough, nextIndex: { $gt: through } },
-      { memory, memoryThrough: through, $push: { memoryHistory: { $each: [{ through, memory }], $slice: -40 } } },
+      { memory, memoryThrough: through, 'aiHidden.memory': false, $push: { memoryHistory: { $each: [{ through, memory }], $slice: -40 } } },
     );
   } catch (err) {
     console.error('Memory update failed, will try after the next scene:', err.message);
