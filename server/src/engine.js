@@ -173,6 +173,10 @@ async function writeRecap(story, chapter) {
   }
 }
 
+// Openings, chapters and endings stay what they are when steered; everything else continues the story.
+const STEERED_MODE = { opening: 'opening', chapter: 'chapter', ending: 'ending' };
+export const steerModeFor = (mode) => STEERED_MODE[mode] ?? 'continue';
+
 /**
  * Tries each attempt in order until one is not blocked. Only a block moves on to the next
  * attempt; busy, quota or key errors stop straight away. Returns the result and which attempt worked.
@@ -239,7 +243,7 @@ export async function writeScene({ story, mode, input = '', speaker = null, chap
     story,
     characters,
     recentTurns,
-    mode: STEERED_MODE[mode] ?? 'continue',
+    mode: steerModeFor(mode),
     chapterTitle,
     sceneCast: chosen.map((c) => c.name),
     bare,

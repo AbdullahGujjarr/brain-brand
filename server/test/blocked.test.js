@@ -103,3 +103,11 @@ test('steer prompt holds only an outline of the story', () => {
   assert.match(outline, /Zara waits on the roof/);
   assert.doesNotMatch(bare, /Zara waits on the roof/);
 });
+
+test('steered scenes keep openings, chapters and endings, and continue otherwise', async () => {
+  const { steerModeFor } = await import('../src/engine.js');
+  assert.equal(steerModeFor('opening'), 'opening');
+  assert.equal(steerModeFor('chapter'), 'chapter');
+  assert.equal(steerModeFor('ending'), 'ending');
+  for (const m of ['direct', 'speak', 'continue']) assert.equal(steerModeFor(m), 'continue');
+});
