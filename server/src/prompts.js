@@ -119,11 +119,8 @@ const STEER_TASK = {
   continue: 'Continue the story with the next compelling moment, driven by the characters\' motives.',
 };
 
-/**
- * The last resort when Gemini keeps blocking: only an outline of the story, with no scene
- * text, memory, premise or direction. `bare` also leaves out where things stand.
- */
-export function buildSteerPrompt({ story, characters, recentTurns, mode, chapterTitle = '', sceneCast = [], bare = false }) {
+/** The story as an outline only: no scene text, memory or premise. `bare` also leaves out where things stand. */
+function outlineSections({ story, characters, recentTurns, mode, chapterTitle = '', sceneCast = [], bare = false }) {
   const cast = characters.length
     ? characters.map((c) => `- ${c.name}${c.role ? `, ${c.role}` : ''} | STATUS: ${c.status}${c.faction ? ` | GROUP: ${c.faction}` : ''}`).join('\n')
     : 'No characters yet.';
@@ -139,8 +136,24 @@ export function buildSteerPrompt({ story, characters, recentTurns, mode, chapter
     titles.length ? `LANGUAGE: write in the same language and script as these recent scene titles: ${titles.join(' / ')}` : '',
     CROWD[story.crowd] ?? CROWD.some,
     `SCENE LENGTH: ${LENGTH[story.length] ?? LENGTH.medium}.`,
-    `YOUR TASK:\n${STEER_TASK[mode] ?? STEER_TASK.continue}`,
-    STEER_NOTE,
+  ];
+}
+
+/** The last resort when Gemini keeps blocking: an outline only, and a new direction instead of the user's. */
+export function buildSteerPrompt(options) {
+  return [...outlineSections(options), `YOUR TASK:\n${STEER_TASK[options.mode] ?? STEER_TASK.continue}`, STEER_NOTE]
+    .filter(Boolean).join('\n\n');
+}
+
+export const OUTLINE_NOTE = 'OUTLINE ONLY: the full text of earlier scenes could not be sent, so you have the outline above. Follow the user\'s direction exactly, keep the scene consistent with the outline, and do not mention missing information.';
+
+/** When the saved story text is what gets blocked: the user's own direction, with only an outline of the story. */
+export function buildOutlinePrompt({ input, speakerName, ...options }) {
+  return [
+    ...outlineSections(options),
+    `YOUR TASK:\n${task({ mode: options.mode, input, speakerName, story: options.story, chapterTitle: options.chapterTitle })}`,
+    OUTLINE_NOTE,
+    `FINAL CHECK ON LANGUAGE: write this whole scene, including the heading and suggestions, in the language of these words:\n"""${input}"""`,
   ].filter(Boolean).join('\n\n');
 }
 

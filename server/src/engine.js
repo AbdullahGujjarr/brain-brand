@@ -1,7 +1,7 @@
 import { Character, Story, Turn } from './models.js';
 import { AiError, BLOCKED_MESSAGE, generate, recapSchema, turnSchema } from './gemini.js';
 import { applyGameResult, findCharacter, namedIn, startingStats } from './game.js';
-import { SOFTER_RETRY, MATURE_NOTE, buildSteerPrompt, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
+import { SOFTER_RETRY, MATURE_NOTE, buildOutlinePrompt, buildSteerPrompt, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
 
 const COLORS = ['#b4532a', '#2f6f73', '#7a4a9e', '#3f7d3a', '#b0304a', '#2d5fa8', '#a67a12', '#8a5a44', '#c2407e', '#4b6b8a'];
 const RECENT_TURNS = 14; // scenes sent word for word
@@ -194,16 +194,18 @@ export async function firstUnblocked(attempts, gen = generate) {
 }
 
 /**
- * The ladder for one scene: as directed, then toned down with the standard rules, then
- * (if steering is on) a new direction from an outline only, then from a bare outline.
+ * The ladder for one scene: as directed, then toned down with the standard rules, then the
+ * user's direction with only an outline of the story (when the saved story text is what gets
+ * blocked), then (if steering is on) a new direction from an outline, then from a bare outline.
  * Each step sends Gemini less of the text that may be getting the request blocked.
  */
-export function sceneAttempts({ request, steer, steerPrompt }) {
+export function sceneAttempts({ request, steer, steerPrompt, outlinePrompt = null }) {
   const calm = { ...request, system: systemPrompt(false) };
   const attempts = [
     { label: 'as directed', request },
     { label: 'toned down', request: { ...calm, prompt: `${request.prompt}\n\n${SOFTER_RETRY}` } },
   ];
+  if (outlinePrompt) attempts.push({ label: 'direction with outline', request: { ...request, prompt: outlinePrompt() } });
   if (steer) {
     attempts.push(
       { label: 'steered, outline', steered: true, request: { ...calm, prompt: steerPrompt(false) } },
@@ -248,7 +250,20 @@ export async function writeScene({ story, mode, input = '', speaker = null, chap
     sceneCast: chosen.map((c) => c.name),
     bare,
   });
-  const attempts = sceneAttempts({ request, steer: story.steer !== false, steerPrompt });
+  // The user's own words with an outline of the story. Openings have no story yet to leave out.
+  const outlinePrompt = input && mode !== 'opening'
+    ? () => buildOutlinePrompt({
+      story,
+      characters,
+      recentTurns,
+      mode,
+      input,
+      speakerName: speaker?.name,
+      chapterTitle,
+      sceneCast: chosen.map((c) => c.name),
+    })
+    : null;
+  const attempts = sceneAttempts({ request, steer: story.steer !== false, steerPrompt, outlinePrompt });
   let { result, attempt } = await firstUnblocked(attempts);
   // Without a cast list every character would start with the same empty stats.
   if (mode === 'opening' && !result.newCharacters?.length) ({ result, attempt } = await firstUnblocked(attempts));

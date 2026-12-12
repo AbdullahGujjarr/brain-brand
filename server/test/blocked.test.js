@@ -111,3 +111,28 @@ test('steered scenes keep openings, chapters and endings, and continue otherwise
   assert.equal(steerModeFor('ending'), 'ending');
   for (const m of ['direct', 'speak', 'continue']) assert.equal(steerModeFor(m), 'continue');
 });
+
+test('ladder: the direction with an outline comes after toned down and before steering', async () => {
+  const attempts = sceneAttempts({ request, steer: true, steerPrompt: () => 'S', outlinePrompt: () => 'DIRECTION + OUTLINE' });
+  assert.deepEqual(attempts.map((a) => a.label), ['as directed', 'toned down', 'direction with outline', 'steered, outline', 'steered, bare outline']);
+  const sent = [];
+  const { attempt } = await firstUnblocked(attempts, blockFirst(2, sent));
+  assert.equal(attempt.label, 'direction with outline');
+  assert.equal(attempt.steered, undefined);
+  assert.equal(sent[2].prompt, 'DIRECTION + OUTLINE');
+  assert.equal(sent[2].system, systemPrompt(true));
+});
+
+test('direction-with-outline prompt has the user\'s words but no saved story text', async () => {
+  const { buildOutlinePrompt } = await import('../src/prompts.js');
+  const story = { premise: 'SECRET PREMISE', genre: 'Drama', setting: 'Lahore', chapter: 7, crowd: 'some', length: 'medium', memory: 'SECRET MEMORY' };
+  const characters = [{ name: 'Hamid', role: 'husband', status: 'active', faction: '', motive: 'SECRET MOTIVE', secret: 'SECRET' }];
+  const recentTurns = [{ heading: 'Kitchen ka saya', situation: 'Aisha aur Silva kitchen mein hain.', input: 'SECRET OLD DIRECTION', beats: [{ type: 'narration', text: 'SECRET BEAT' }] }];
+  const p = buildOutlinePrompt({ story, characters, recentTurns, mode: 'direct', input: 'Hamid ghr agga' });
+  assert.doesNotMatch(p, /SECRET/);
+  assert.match(p, /Hamid ghr agga/);
+  assert.match(p, /Hamid, husband/);
+  assert.match(p, /Aisha aur Silva kitchen mein hain/);
+  assert.match(p, /OUTLINE ONLY/);
+  assert.doesNotMatch(p, /STEER:/);
+});
