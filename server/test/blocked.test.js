@@ -5,7 +5,8 @@ process.env.MONGODB_URI ||= 'mongodb://localhost/test';
 process.env.JWT_SECRET ||= 'test-secret';
 
 const { AiError, BLOCKED_MESSAGE, isRefusal, isRefusalText } = await import('../src/gemini.js');
-const { generateScene } = await import('../src/engine.js');
+const { firstUnblocked, sceneAttempts } = await import('../src/engine.js');
+const { buildSteerPrompt, systemPrompt } = await import('../src/prompts.js');
 
 const GEMINI_REFUSAL = 'I cannot fulfill this request. The dialogue and scene directed involve explicit sexual harassment and incestuous themes, which violate safety policies regarding sexually explicit and non-consensual sexual content.';
 const blocked = () => new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
@@ -27,90 +28,78 @@ test('ordinary story lines are not refusals', () => {
   assert.equal(isRefusal(scene), false);
 });
 
-test('a normal scene is returned untouched with one call', async () => {
-  const calls = [];
-  const result = await generateScene({ prompt: 'P' }, async (r) => (calls.push(r), scene));
+const request = { system: systemPrompt(true), prompt: 'FULL STORY', mature: true };
+const ladder = (steer = true) => sceneAttempts({ request, steer, steerPrompt: (bare) => (bare ? 'BARE' : 'OUTLINE') });
+// gen that blocks the first n calls, recording what it was sent.
+const blockFirst = (n, sent) => async (r) => {
+  sent.push(r);
+  if (sent.length <= n) throw blocked();
+  return scene;
+};
+
+test('ladder: a normal scene is written as directed, in one call', async () => {
+  const sent = [];
+  const { result, attempt } = await firstUnblocked(ladder(), blockFirst(0, sent));
   assert.equal(result, scene);
-  assert.equal(calls.length, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(attempt.steered, undefined);
+  assert.equal(sent[0].system, systemPrompt(true));
 });
 
-test('a blocked scene is retried once, toned down', async () => {
-  const calls = [];
-  const result = await generateScene({ prompt: 'P', mature: true }, async (r) => {
-    calls.push(r);
-    if (calls.length === 1) throw blocked();
-    return scene;
-  });
-  assert.equal(result, scene);
-  assert.equal(calls.length, 2);
-  assert.match(calls[1].prompt, /^P\n\nRETRY:/);
-  assert.match(calls[1].prompt, /implied rather than described/);
-  assert.equal(calls[1].mature, true);
+test('ladder: the toned-down retry drops the Mature rules but keeps filters off', async () => {
+  const sent = [];
+  const { attempt } = await firstUnblocked(ladder(), blockFirst(1, sent));
+  assert.equal(attempt.label, 'toned down');
+  assert.equal(sent[1].system, systemPrompt(false));
+  assert.match(sent[1].prompt, /^FULL STORY\n\nRETRY:/);
+  assert.equal(sent[1].mature, true);
 });
 
-test('blocked twice gives one clear message', async () => {
+test('ladder: steered attempts send only the outline, then the bare outline', async () => {
+  let sent = [];
+  let out = await firstUnblocked(ladder(), blockFirst(2, sent));
+  assert.equal(out.attempt.steered, true);
+  assert.equal(sent[2].prompt, 'OUTLINE');
+  sent = [];
+  out = await firstUnblocked(ladder(), blockFirst(3, sent));
+  assert.equal(out.attempt.steered, true);
+  assert.equal(sent[3].prompt, 'BARE');
+  assert.equal(sent[3].system, systemPrompt(false));
+});
+
+test('ladder: all blocked gives one clear message', async () => {
+  const sent = [];
+  await assert.rejects(firstUnblocked(ladder(), blockFirst(99, sent)), (err) => err.message === BLOCKED_MESSAGE);
+  assert.equal(sent.length, 4);
+});
+
+test('ladder: steering off stops after the toned-down retry', async () => {
+  const sent = [];
+  await assert.rejects(firstUnblocked(ladder(false), blockFirst(99, sent)), (err) => err.message === BLOCKED_MESSAGE);
+  assert.equal(sent.length, 2);
+});
+
+test('ladder: busy errors stop straight away', async () => {
   let calls = 0;
   await assert.rejects(
-    generateScene({ prompt: 'P' }, async () => { calls += 1; throw blocked(); }),
-    (err) => err.status === 422 && err.message === BLOCKED_MESSAGE,
-  );
-  assert.equal(calls, 2);
-});
-
-test('busy or quota errors are not retried as blocks', async () => {
-  let calls = 0;
-  await assert.rejects(
-    generateScene({ prompt: 'P' }, async () => { calls += 1; throw new AiError('busy', 503); }),
+    firstUnblocked(ladder(), async () => { calls += 1; throw new AiError('busy', 503); }),
     /busy/,
   );
   assert.equal(calls, 1);
 });
 
-const { generateOrSteer } = await import('../src/engine.js');
-
-test('steering: a normal scene is not steered', async () => {
-  const out = await generateOrSteer({ prompt: 'P' }, () => 'STEER', async () => scene);
-  assert.deepEqual(out, { result: scene, steered: false });
-});
-
-test('steering: blocked twice takes the story another way without the direction', async () => {
-  const prompts = [];
-  const out = await generateOrSteer({ prompt: 'P', mature: true }, () => 'S', async (r) => {
-    prompts.push(r.prompt);
-    if (prompts.length <= 2) throw blocked();
-    return scene;
-  });
-  assert.deepEqual(out, { result: scene, steered: true });
-  assert.equal(prompts.length, 3);
-  assert.equal(prompts[2], 'S');
-});
-
-test('steering off: blocked twice shows the message', async () => {
-  await assert.rejects(
-    generateOrSteer({ prompt: 'P' }, null, async () => { throw blocked(); }),
-    (err) => err.message === BLOCKED_MESSAGE,
-  );
-});
-
-test('steering: busy errors are not steered', async () => {
-  let calls = 0;
-  await assert.rejects(
-    generateOrSteer({ prompt: 'P' }, () => 'S', async () => { calls += 1; throw new AiError('busy', 503); }),
-    /busy/,
-  );
-  assert.equal(calls, 1);
-});
-
-test('the steer prompt leaves the blocked direction out', async () => {
-  const { buildTurnPrompt, STEER_NOTE } = await import('../src/prompts.js');
-  const prompt = buildTurnPrompt({
-    story: { premise: 'A feud', freedom: 'balanced', chapter: 2, crowd: 'some', length: 'medium' },
-    characters: [],
-    recentTurns: [],
-    mode: 'continue',
-    input: '',
-  });
-  assert.doesNotMatch(prompt, /BLOCKED DIRECTION TEXT/);
-  assert.match(STEER_NOTE, /different direction/);
-  assert.match(prompt, /Continue the story yourself/);
+test('steer prompt holds only an outline of the story', () => {
+  const story = { premise: 'SECRET PREMISE', genre: 'Drama', setting: 'Lahore', chapter: 3, crowd: 'some', length: 'medium', memory: 'SECRET MEMORY' };
+  const characters = [{ name: 'Zara', role: 'fighter', status: 'active', faction: '', motive: 'SECRET MOTIVE', secret: 'SECRET', description: 'SECRET LOOKS' }];
+  const recentTurns = [{ heading: 'Rain on the roof', situation: 'Zara waits on the roof.', input: 'SECRET DIRECTION', beats: [{ type: 'narration', text: 'SECRET BEAT' }] }];
+  const outline = buildSteerPrompt({ story, characters, recentTurns, mode: 'continue' });
+  const bare = buildSteerPrompt({ story, characters, recentTurns, mode: 'continue', bare: true });
+  for (const p of [outline, bare]) {
+    assert.doesNotMatch(p, /SECRET/);
+    assert.match(p, /Zara, fighter/);
+    assert.match(p, /Rain on the roof/);
+    assert.match(p, /STEER:/);
+  }
+  assert.match(outline, /Zara waits on the roof/);
+  assert.doesNotMatch(bare, /Zara waits on the roof/);
 });

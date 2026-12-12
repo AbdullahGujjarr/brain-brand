@@ -2,12 +2,14 @@ import { GoogleGenAI, HarmBlockThreshold, HarmCategory, Type } from '@google/gen
 import { config } from './config.js';
 
 export class AiError extends Error {
-  constructor(message, status = 502, { blocked = false } = {}) {
+  constructor(message, status = 502, { blocked = false, reason = '' } = {}) {
     super(message);
     this.status = status;
     this.expose = true;
     // True when Gemini refused the content, as opposed to being busy or misconfigured.
     this.blocked = blocked;
+    // Gemini's block reason, for the logs only.
+    this.reason = reason;
   }
 }
 
@@ -198,7 +200,8 @@ async function callOnce(model, { system, prompt, schema, temperature, mature = f
   });
   const reason = res.candidates?.[0]?.finishReason;
   if (res.promptFeedback?.blockReason || BLOCK_REASONS.has(reason)) {
-    throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
+    const why = res.promptFeedback?.blockReason ? `input ${res.promptFeedback.blockReason}` : `output ${reason}`;
+    throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true, reason: `${model}: ${why}` });
   }
   const text = res.text;
   if (!text) throw Object.assign(new Error('Empty AI response'), { status: 503 });
@@ -211,10 +214,10 @@ async function callOnce(model, { system, prompt, schema, temperature, mature = f
     parsed = JSON.parse(text);
   } catch {
     // A refusal written as plain words instead of the scene format.
-    if (isRefusalText(text)) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
+    if (isRefusalText(text)) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true, reason: `${model}: refusal text` });
     throw Object.assign(new Error('Unreadable AI response'), { status: 503 });
   }
-  if (isRefusal(parsed)) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
+  if (isRefusal(parsed)) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true, reason: `${model}: refusal in scene` });
   return parsed;
 }
 

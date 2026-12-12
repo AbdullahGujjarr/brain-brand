@@ -1,7 +1,7 @@
 import { Character, Story, Turn } from './models.js';
 import { AiError, BLOCKED_MESSAGE, generate, recapSchema, turnSchema } from './gemini.js';
 import { applyGameResult, findCharacter, namedIn, startingStats } from './game.js';
-import { SOFTER_RETRY, STEER_NOTE, MATURE_NOTE, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
+import { SOFTER_RETRY, MATURE_NOTE, buildSteerPrompt, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
 
 const COLORS = ['#b4532a', '#2f6f73', '#7a4a9e', '#3f7d3a', '#b0304a', '#2d5fa8', '#a67a12', '#8a5a44', '#c2407e', '#4b6b8a'];
 const RECENT_TURNS = 14; // scenes sent word for word
@@ -174,40 +174,39 @@ async function writeRecap(story, chapter) {
 }
 
 /**
- * Asks for a scene, and if Gemini blocks or refuses it, asks once more for a
- * toned-down version that keeps the user's direction but only implies what got it blocked.
- * Errors that are not a block (busy, quota, bad key) pass straight through.
+ * Tries each attempt in order until one is not blocked. Only a block moves on to the next
+ * attempt; busy, quota or key errors stop straight away. Returns the result and which attempt worked.
  */
-export async function generateScene(request, gen = generate) {
-  try {
-    return await gen(request);
-  } catch (err) {
-    if (!err?.blocked) throw err;
-    console.warn('Scene blocked by Gemini, retrying toned down.');
+export async function firstUnblocked(attempts, gen = generate) {
+  for (const attempt of attempts) {
+    try {
+      return { result: await gen(attempt.request), attempt };
+    } catch (err) {
+      if (!err?.blocked) throw err;
+      console.warn(`Scene attempt "${attempt.label}" blocked (${err.reason || 'no reason given'}).`);
+    }
   }
-  try {
-    return await gen({ ...request, prompt: `${request.prompt}\n\n${SOFTER_RETRY}` });
-  } catch (err) {
-    if (err?.blocked) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
-    throw err;
-  }
+  throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
 }
 
-// Openings, chapters and endings stay what they are when steered; everything else continues the story.
-const STEERED_MODE = { opening: 'opening', chapter: 'chapter', ending: 'ending' };
-
 /**
- * Writes the scene as directed (with one toned-down retry). If that is still blocked and
- * steering is on, writes a scene that takes the story another way, leaving the direction out.
+ * The ladder for one scene: as directed, then toned down with the standard rules, then
+ * (if steering is on) a new direction from an outline only, then from a bare outline.
+ * Each step sends Gemini less of the text that may be getting the request blocked.
  */
-export async function generateOrSteer(request, steerPrompt, gen = generate) {
-  try {
-    return { result: await generateScene(request, gen), steered: false };
-  } catch (err) {
-    if (!err?.blocked || !steerPrompt) throw err;
-    console.warn('Scene blocked twice, steering the story another way.');
+export function sceneAttempts({ request, steer, steerPrompt }) {
+  const calm = { ...request, system: systemPrompt(false) };
+  const attempts = [
+    { label: 'as directed', request },
+    { label: 'toned down', request: { ...calm, prompt: `${request.prompt}\n\n${SOFTER_RETRY}` } },
+  ];
+  if (steer) {
+    attempts.push(
+      { label: 'steered, outline', steered: true, request: { ...calm, prompt: steerPrompt(false) } },
+      { label: 'steered, bare outline', steered: true, request: { ...calm, prompt: steerPrompt(true) } },
+    );
   }
-  return { result: await generateScene({ ...request, prompt: steerPrompt() }, gen), steered: true };
+  return attempts;
 }
 
 /** Writes one scene with the AI and stores it. The caller must already hold the story lock. */
@@ -236,20 +235,20 @@ export async function writeScene({ story, mode, input = '', speaker = null, chap
   });
   const mature = Boolean(story.mature);
   const request = { system: systemPrompt(mature), prompt, schema: turnSchema, temperature: 1, mature };
-  // If the direction is blocked even toned down, take the story another way without it.
-  const steerPrompt = () => `${buildTurnPrompt({
+  const steerPrompt = (bare) => buildSteerPrompt({
     story,
     characters,
     recentTurns,
     mode: STEERED_MODE[mode] ?? 'continue',
-    input: '',
     chapterTitle,
     sceneCast: chosen.map((c) => c.name),
-    wrapChapter: false,
-  })}\n\n${STEER_NOTE}`;
-  let { result, steered } = await generateOrSteer(request, story.steer !== false ? steerPrompt : null);
+    bare,
+  });
+  const attempts = sceneAttempts({ request, steer: story.steer !== false, steerPrompt });
+  let { result, attempt } = await firstUnblocked(attempts);
   // Without a cast list every character would start with the same empty stats.
-  if (mode === 'opening' && !result.newCharacters?.length) ({ result, steered } = await generateOrSteer(request, story.steer !== false ? steerPrompt : null));
+  if (mode === 'opening' && !result.newCharacters?.length) ({ result, attempt } = await firstUnblocked(attempts));
+  const steered = Boolean(attempt.steered);
 
   const turn = await applyResult({
     story,
