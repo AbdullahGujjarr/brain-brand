@@ -20,6 +20,7 @@ Works on phones, tablets and desktops, and can be installed to a phone's home sc
 - **Don't like it? Change it.** Tap a line to edit or delete it. Use Try again on a scene to rewrite it, with a new direction if you want. Characters and relationships from removed scenes are undone.
 - **Long stories.** Chapters, plus a memory that keeps older events in mind as the story grows.
 - **Mature mode (18+).** An opt-in switch per story, after the user confirms they are 18 or older. It turns off every Gemini safety filter an app can adjust and lets the AI write uncensored adult fiction, including explicit scenes between adults. Two rules always stay: nothing sexual involving minors, and no real, usable instructions for crimes or weapons. Google's own non-adjustable filters and its usage policy still apply.
+- **No dead ends.** If Gemini blocks a scene, the app quietly tries once more with a toned-down version that keeps your direction. If that is blocked too, the story takes another way by itself and says so under your direction. In the story settings you can switch this to show a message instead. A refusal is never saved as part of the story.
 - **Your language.** The AI writes in the language you write in, including Roman Urdu.
 
 ## Run it
