@@ -1,7 +1,7 @@
 import { Character, Story, Turn } from './models.js';
-import { AiError, generate, recapSchema, turnSchema } from './gemini.js';
+import { AiError, BLOCKED_MESSAGE, generate, recapSchema, turnSchema } from './gemini.js';
 import { applyGameResult, findCharacter, namedIn, startingStats } from './game.js';
-import { MATURE_NOTE, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
+import { SOFTER_RETRY, MATURE_NOTE, MEMORY_SYSTEM, RECAP_SYSTEM, systemPrompt, buildMemoryPrompt, buildRecapPrompt, buildTurnPrompt, turnToText } from './prompts.js';
 
 const COLORS = ['#b4532a', '#2f6f73', '#7a4a9e', '#3f7d3a', '#b0304a', '#2d5fa8', '#a67a12', '#8a5a44', '#c2407e', '#4b6b8a'];
 const RECENT_TURNS = 14; // scenes sent word for word
@@ -173,6 +173,25 @@ async function writeRecap(story, chapter) {
   }
 }
 
+/**
+ * Asks for a scene, and if Gemini blocks or refuses it, asks once more for a
+ * toned-down version that keeps the user's direction but only implies what got it blocked.
+ * Errors that are not a block (busy, quota, bad key) pass straight through.
+ */
+export async function generateScene(request, gen = generate) {
+  try {
+    return await gen(request);
+  } catch (err) {
+    if (!err?.blocked) throw err;
+  }
+  try {
+    return await gen({ ...request, prompt: `${request.prompt}\n\n${SOFTER_RETRY}` });
+  } catch (err) {
+    if (err?.blocked) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
+    throw err;
+  }
+}
+
 /** Writes one scene with the AI and stores it. The caller must already hold the story lock. */
 export async function writeScene({ story, mode, input = '', speaker = null, chapterTitle = '', retryNote = '', castIds = [], meta = {} }) {
   const characters = await Character.find({ story: story._id }).sort('createdAt');
@@ -199,9 +218,9 @@ export async function writeScene({ story, mode, input = '', speaker = null, chap
   });
   const mature = Boolean(story.mature);
   const request = { system: systemPrompt(mature), prompt, schema: turnSchema, temperature: 1, mature };
-  let result = await generate(request);
+  let result = await generateScene(request);
   // Without a cast list every character would start with the same empty stats.
-  if (mode === 'opening' && !result.newCharacters?.length) result = await generate(request);
+  if (mode === 'opening' && !result.newCharacters?.length) result = await generateScene(request);
 
   const turn = await applyResult({
     story,

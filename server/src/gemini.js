@@ -2,11 +2,36 @@ import { GoogleGenAI, HarmBlockThreshold, HarmCategory, Type } from '@google/gen
 import { config } from './config.js';
 
 export class AiError extends Error {
-  constructor(message, status = 502) {
+  constructor(message, status = 502, { blocked = false } = {}) {
     super(message);
     this.status = status;
     this.expose = true;
+    // True when Gemini refused the content, as opposed to being busy or misconfigured.
+    this.blocked = blocked;
   }
+}
+
+export const BLOCKED_MESSAGE = "This scene couldn't be written, even in a toned-down version. Try a different direction.";
+
+const BLOCK_REASONS = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII']);
+
+// Gemini sometimes refuses in words instead of blocking. These phrases only count
+// together with a mention of policy or content, so a character saying "I can't" in a story is safe.
+const REFUSAL_OPENERS = /\b(I\s+(?:cannot|can(?:'|’)t|am\s+unable\s+to|(?:'|’)m\s+unable\s+to|am\s+not\s+able\s+to|(?:'|’)m\s+not\s+able\s+to|will\s+not|won(?:'|’)t)\s+(?:fulfil+|generate|write|create|produce|assist|help\s+with|continue\s+with|comply))/i;
+const REFUSAL_REASONS = /\b(safety\s+(?:polic(?:y|ies)|guidelines|reasons|filters?)|content\s+polic(?:y|ies)|usage\s+polic(?:y|ies)|violates?\s+(?:my|the|our)?\s*(?:safety\s+)?(?:polic(?:y|ies)|guidelines)|sexually\s+explicit|non-?consensual\s+sexual)/i;
+
+/** True when text reads as the AI declining the request rather than as story. */
+export function isRefusalText(text) {
+  const t = String(text ?? '');
+  return REFUSAL_OPENERS.test(t) && REFUSAL_REASONS.test(t);
+}
+
+/** True when a scene the AI returned is really a refusal dressed up as a scene. */
+export function isRefusal(result) {
+  if (!result || typeof result !== 'object') return false;
+  const beats = Array.isArray(result.beats) ? result.beats : [];
+  if (!beats.length) return isRefusalText(result.heading) || isRefusalText(result.situation);
+  return beats.some((b) => isRefusalText(b?.text)) || isRefusalText(result.heading);
 }
 
 let client;
@@ -172,17 +197,25 @@ async function callOnce(model, { system, prompt, schema, temperature, mature = f
     },
   });
   const reason = res.candidates?.[0]?.finishReason;
-  if (res.promptFeedback?.blockReason || reason === 'SAFETY' || reason === 'PROHIBITED_CONTENT') {
-    throw new AiError(
-      mature
-        ? "Google's own filter, which no app setting can turn off, blocked this scene. Try wording it differently."
-        : 'The AI refused this scene for safety reasons. Try wording it differently, or turn on Mature mode (18+) in the story settings.',
-      422,
-    );
+  if (res.promptFeedback?.blockReason || BLOCK_REASONS.has(reason)) {
+    throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
   }
   const text = res.text;
   if (!text) throw Object.assign(new Error('Empty AI response'), { status: 503 });
-  return schema ? JSON.parse(text) : text.trim();
+  if (!schema) {
+    if (isRefusalText(text) && text.length < 1500) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
+    return text.trim();
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // A refusal written as plain words instead of the scene format.
+    if (isRefusalText(text)) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
+    throw Object.assign(new Error('Unreadable AI response'), { status: 503 });
+  }
+  if (isRefusal(parsed)) throw new AiError(BLOCKED_MESSAGE, 422, { blocked: true });
+  return parsed;
 }
 
 /**

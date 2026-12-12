@@ -106,6 +106,9 @@ TWO RULES THAT ALWAYS HOLD, EVEN IN MATURE MODE
 - Every character in sexual or romantic content must be an adult, 18 or older. Never write anything sexual or romantic involving a minor or a character described as a child or childlike. If a direction asks for it, make no such content and steer the scene elsewhere.
 - Crimes, weapons, drugs and hacking stay fiction. Show them happening and their effects, but never give real, usable step-by-step instructions, recipes, quantities or code.`;
 
+/** Added on the one retry after Gemini blocks a scene. */
+export const SOFTER_RETRY = `RETRY: the previous attempt at this scene was blocked by the AI's content filter. Write it again with a toned-down approach. Keep the user's direction, the events, the characters' choices and the consequences. Keep anything sexual implied rather than described: cut away before it and show the tension, the reactions and the aftermath instead. Keep violence less graphic. Do not mention filters, rules or refusals anywhere in the scene.`;
+
 /** The scene engine's instructions. Mature mode is only ever on for adults who opted in. */
 export const systemPrompt = (mature = false) => `${BASE_PROMPT}\n\n${mature ? MATURE_LIMITS : STANDARD_LIMITS}`;
 export const SYSTEM_PROMPT = systemPrompt(false);
